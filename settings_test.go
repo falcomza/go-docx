@@ -1,6 +1,8 @@
 package godocx
 
 import (
+	"archive/zip"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,6 +200,162 @@ func TestForceFieldUpdateOnOpen_IdempotentOnDirtyFields(t *testing.T) {
 	if count != 1 {
 		t.Errorf("expected exactly 1 w:dirty attribute, got %d", count)
 	}
+}
+
+// TestInjectUpdateFields_OverridesFalseValue verifies the key bug fix: if an
+// existing settings.xml already contains <w:updateFields> with a false/absent
+// value, it must be replaced rather than left unchanged.
+func TestInjectUpdateFields_OverridesFalseValue(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{
+			name: "no val attribute (defaults false)",
+			input: `<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:updateFields/>
+</w:settings>`,
+		},
+		{
+			name: "val=0",
+			input: `<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:updateFields w:val="0"/>
+</w:settings>`,
+		},
+		{
+			name: "val=false",
+			input: `<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:updateFields w:val="false"/>
+</w:settings>`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := os.CreateTemp(t.TempDir(), "settings-*.xml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := f.Name()
+			f.WriteString(tc.input)
+			f.Close()
+
+			if err := injectUpdateFields(path); err != nil {
+				t.Fatalf("injectUpdateFields: %v", err)
+			}
+
+			raw, _ := os.ReadFile(path)
+			content := string(raw)
+			if !updateFieldsEnabled(content) {
+				t.Errorf("w:updateFields not set to true after injection; got:\n%s", content)
+			}
+			count := strings.Count(content, "w:updateFields")
+			if count != 1 {
+				t.Errorf("expected exactly 1 w:updateFields element, got %d", count)
+			}
+		})
+	}
+}
+
+// TestInjectDirtyIntoFieldCodes_FldSimple verifies that <w:fldSimple> elements
+// (used by LibreOffice and some older Word versions) also receive w:dirty="true".
+func TestInjectDirtyIntoFieldCodes_FldSimple(t *testing.T) {
+	header := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:p>
+<w:fldSimple w:instr=" DATE \@ &quot;MMMM d, yyyy&quot; ">
+<w:r><w:t>January 1, 2026</w:t></w:r>
+</w:fldSimple>
+</w:p>
+</w:hdr>`
+
+	f, err := os.CreateTemp(t.TempDir(), "header-*.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := f.Name()
+	f.WriteString(header)
+	f.Close()
+
+	if err := injectDirtyIntoFieldCodes(path); err != nil {
+		t.Fatalf("injectDirtyIntoFieldCodes: %v", err)
+	}
+
+	raw, _ := os.ReadFile(path)
+	if !strings.Contains(string(raw), `w:dirty="true"`) {
+		t.Error("w:dirty not injected into <w:fldSimple>")
+	}
+}
+
+// TestForceFieldUpdateOnOpen_EndToEnd verifies that the changes survive Save()
+// by reading the output DOCX as a ZIP and inspecting the XML parts directly.
+func TestForceFieldUpdateOnOpen_EndToEnd(t *testing.T) {
+	u, err := NewBlank()
+	if err != nil {
+		t.Fatalf("NewBlank: %v", err)
+	}
+	defer u.Cleanup()
+
+	if err := u.SetHeader(HeaderFooterContent{PageNumber: true, Date: true}, DefaultHeaderOptions()); err != nil {
+		t.Fatalf("SetHeader: %v", err)
+	}
+	if err := u.ForceFieldUpdateOnOpen(); err != nil {
+		t.Fatalf("ForceFieldUpdateOnOpen: %v", err)
+	}
+
+	outPath := filepath.Join(t.TempDir(), "out.docx")
+	if err := u.Save(outPath); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	// Read the DOCX as a ZIP and extract the XML parts we care about.
+	parts := readDocxParts(t, outPath)
+
+	settings, ok := parts["word/settings.xml"]
+	if !ok {
+		t.Fatal("saved DOCX missing word/settings.xml")
+	}
+	if !updateFieldsEnabled(settings) {
+		t.Errorf("saved settings.xml does not have w:updateFields=true:\n%s", settings)
+	}
+
+	foundDirty := false
+	for name, content := range parts {
+		if (strings.HasPrefix(name, "word/header") || strings.HasPrefix(name, "word/footer")) &&
+			strings.HasSuffix(name, ".xml") {
+			if strings.Contains(content, `w:dirty="true"`) {
+				foundDirty = true
+			}
+		}
+	}
+	if !foundDirty {
+		t.Error("no header/footer part in saved DOCX carries w:dirty=\"true\"")
+	}
+}
+
+// readDocxParts opens a DOCX file as a ZIP and returns a map of part name → content.
+func readDocxParts(t *testing.T, docxPath string) map[string]string {
+	t.Helper()
+	r, err := zip.OpenReader(docxPath)
+	if err != nil {
+		t.Fatalf("open docx zip: %v", err)
+	}
+	defer r.Close()
+
+	parts := make(map[string]string, len(r.File))
+	for _, f := range r.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatalf("open zip entry %s: %v", f.Name, err)
+		}
+		data, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatalf("read zip entry %s: %v", f.Name, err)
+		}
+		parts[f.Name] = string(data)
+	}
+	return parts
 }
 
 func TestForceFieldUpdateOnOpen_SavesValidDocx(t *testing.T) {

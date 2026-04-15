@@ -19,10 +19,23 @@ const (
 </w:settings>`
 )
 
-// fldCharBeginRe matches <w:fldChar w:fldCharType="begin" ...> elements that do
-// not already carry w:dirty="true", so that markHeaderFooterFieldsDirty is
-// idempotent and never double-inserts the attribute.
+// fldCharBeginRe matches <w:fldChar w:fldCharType="begin" ...> elements
+// (complex-field syntax, OOXML §17.16.18).
 var fldCharBeginRe = regexp.MustCompile(`<w:fldChar\s[^>]*w:fldCharType="begin"[^>]*?>`)
+
+// fldSimpleRe matches <w:fldSimple ...> opening tags (simple-field syntax,
+// used by LibreOffice and some older Word versions).
+var fldSimpleRe = regexp.MustCompile(`<w:fldSimple\s[^>]*?>`)
+
+// updateFieldsFalseRe matches any existing <w:updateFields> element in all its
+// forms: self-closing (<w:updateFields/>), self-closing with attributes
+// (<w:updateFields w:val="0"/>), and open/close pairs.  This is used to replace
+// a false / missing value with the truthy form.
+var updateFieldsFalseRe = regexp.MustCompile(`<w:updateFields[^>]*?/?>(?:</w:updateFields>)?`)
+
+// updateFieldsTruthyRe matches <w:updateFields> only when its w:val is an
+// OOXML ST_OnOff truthy value (1, true, or on).
+var updateFieldsTruthyRe = regexp.MustCompile(`<w:updateFields\s[^>]*w:val="(?:1|true|on)"[^>]*?/?>`)
 
 // ForceFieldUpdateOnOpen instructs Word and LibreOffice to recalculate all
 // field codes (PAGE, NUMPAGES, DATE, TOC, cross-references, etc.) the first
@@ -100,35 +113,54 @@ func (u *Updater) markHeaderFooterFieldsDirty() error {
 	return nil
 }
 
-// injectDirtyIntoFieldCodes rewrites a single XML file so that every
-// <w:fldChar w:fldCharType="begin"> element carries w:dirty="true".
-// Elements that already have the attribute are left unchanged.
+// injectDirtyIntoFieldCodes rewrites a single XML file so that every field
+// element carries w:dirty="true". Two field syntaxes are handled:
+//
+//   - Complex fields: <w:fldChar w:fldCharType="begin" …>  (OOXML §17.16.18)
+//   - Simple fields:  <w:fldSimple …>                      (OOXML §17.16.19)
+//
+// Elements that already carry w:dirty="true" are left unchanged (idempotent).
 func injectDirtyIntoFieldCodes(xmlPath string) error {
 	raw, err := os.ReadFile(xmlPath)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", xmlPath, err)
 	}
-	content := string(raw)
+	original := string(raw)
 
-	updated := fldCharBeginRe.ReplaceAllStringFunc(content, func(match string) string {
-		if strings.Contains(match, `w:dirty="true"`) {
-			return match // already marked
-		}
-		// Insert the attribute before the closing > or />.
-		if strings.HasSuffix(match, "/>") {
-			return match[:len(match)-2] + ` w:dirty="true"/>`
-		}
-		return match[:len(match)-1] + ` w:dirty="true">`
-	})
+	// Mark complex-field begin characters and simple-field elements.
+	updated := fldCharBeginRe.ReplaceAllStringFunc(original, addDirtyAttr)
+	updated = fldSimpleRe.ReplaceAllStringFunc(updated, addDirtyAttr)
 
-	if updated == content {
+	if updated == original {
 		return nil // nothing changed — skip the write
 	}
 	return atomicWriteFile(xmlPath, []byte(updated), 0o644)
 }
 
-// injectUpdateFields adds <w:updateFields w:val="1"/> to an existing settings.xml.
-// It is idempotent: if the element is already present nothing is written.
+// addDirtyAttr inserts w:dirty="true" into a single XML opening tag if it is
+// not already present. Works for both self-closing (/>) and open (>) forms.
+func addDirtyAttr(match string) string {
+	if strings.Contains(match, `w:dirty="true"`) {
+		return match
+	}
+	if strings.HasSuffix(match, "/>") {
+		return match[:len(match)-2] + ` w:dirty="true"/>`
+	}
+	return match[:len(match)-1] + ` w:dirty="true">`
+}
+
+// updateFieldsEnabled reports whether the settings.xml content already has
+// <w:updateFields> set to a truthy ST_OnOff value (1, true, or on).
+func updateFieldsEnabled(content string) bool {
+	return updateFieldsTruthyRe.MatchString(content)
+}
+
+// injectUpdateFields ensures settings.xml contains <w:updateFields w:val="1"/>.
+//
+// Three cases are handled:
+//   - Element absent entirely → insert before </w:settings>
+//   - Element present with a falsy value (0, false, off, or no val) → replace
+//   - Element present with a truthy value → no-op (idempotent)
 func injectUpdateFields(settingsPath string) error {
 	raw, err := os.ReadFile(settingsPath)
 	if err != nil {
@@ -136,18 +168,26 @@ func injectUpdateFields(settingsPath string) error {
 	}
 	content := string(raw)
 
-	if strings.Contains(content, "w:updateFields") {
-		return nil // already present
+	// Already correct — nothing to do.
+	if updateFieldsEnabled(content) {
+		return nil
 	}
 
-	// Insert immediately before </w:settings>.
-	const closeTag = "</w:settings>"
-	if !strings.Contains(content, closeTag) {
-		// Malformed settings.xml — append the flag and closing tag.
-		content += "\n<w:updateFields w:val=\"1\"/>\n" + closeTag
+	const trueFlag = `<w:updateFields w:val="1"/>`
+
+	if strings.Contains(content, "w:updateFields") {
+		// Element is present but with a falsy / missing val — replace the
+		// entire element (with or without closing tag) with the true variant.
+		content = updateFieldsFalseRe.ReplaceAllString(content, trueFlag)
 	} else {
-		content = strings.Replace(content, closeTag,
-			"<w:updateFields w:val=\"1\"/>\n"+closeTag, 1)
+		// Element is absent — insert immediately before </w:settings>.
+		const closeTag = "</w:settings>"
+		if !strings.Contains(content, closeTag) {
+			// Malformed settings.xml — append the flag and closing tag.
+			content += "\n" + trueFlag + "\n" + closeTag
+		} else {
+			content = strings.Replace(content, closeTag, trueFlag+"\n"+closeTag, 1)
+		}
 	}
 
 	return atomicWriteFile(settingsPath, []byte(content), 0o644)
