@@ -390,13 +390,13 @@ func generateTableXML(opts TableOptions) []byte {
 		buf.WriteString(fmt.Sprintf(`<w:tblW w:w="%d" w:type="%s"/>`, opts.TableWidth, opts.TableWidthType))
 	}
 
-	// Table alignment — must follow tblW and precede tblBorders (ECMA-376 §17.4.59 CT_TblPr sequence)
+	// Table alignment (w:jc must follow w:tblW and precede w:tblBorders per OOXML CT_TblPr sequence)
 	buf.WriteString(fmt.Sprintf(`<w:jc w:val="%s"/>`, opts.TableAlignment))
 
 	// Table borders
 	buf.WriteString(generateTableBorders(opts))
 
-	// Table layout — must follow tblBorders (ECMA-376 §17.4.59 CT_TblPr sequence)
+	// Table layout (w:tblLayout must follow w:tblBorders per OOXML CT_TblPr sequence)
 	if opts.AutoFit {
 		buf.WriteString(`<w:tblLayout w:type="autofit"/>`)
 	} else {
@@ -716,7 +716,7 @@ func generateCell(content string, align CellAlignment, vAlign VerticalAlignment,
 	// Cell properties
 	buf.WriteString("<w:tcPr>")
 
-	// Background color — must precede vAlign in CT_TcPr sequence (ECMA-376 §17.4.62: shd before vAlign)
+	// Background color (w:shd must precede w:vAlign per OOXML CT_TcPr sequence)
 	if background != "" {
 		buf.WriteString(fmt.Sprintf(`<w:shd w:val="clear" w:color="auto" w:fill="%s"/>`, background))
 	}

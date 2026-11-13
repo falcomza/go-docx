@@ -1094,10 +1094,10 @@ func writeMinimalDocx(path string) error {
 
 	w := zip.NewWriter(f)
 	entries := map[string]string{
-		"[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>`,
-		"word/document.xml":   `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body></w:body></w:document>`,
+		"[Content_Types].xml":          `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>`,
+		"word/document.xml":            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body></w:body></w:document>`,
 		"word/_rels/document.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>`,
-		"_rels/.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+		"_rels/.rels":                  `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
 	}
 	for name, content := range entries {
 		e, err := w.Create(name)
@@ -1171,5 +1171,63 @@ func TestUpdateTableCellValidation(t *testing.T) {
 			t.Errorf("UpdateTableCell(%d,%d,%d): got err=%v, wantErr=%v",
 				tt.tableIndex, tt.row, tt.col, err, tt.wantErr)
 		}
+	}
+}
+
+func TestAppendTableRow(t *testing.T) {
+	u := buildFixtureDocxForTableUpdate(t)
+	defer u.Cleanup()
+
+	// Table has header + 2 data rows = 3 rows before append.
+	if err := u.AppendTableRow(1, []string{"Gamma", "300"}); err != nil {
+		t.Fatalf("AppendTableRow: %v", err)
+	}
+
+	tables, err := u.GetTableText()
+	if err != nil {
+		t.Fatalf("GetTableText: %v", err)
+	}
+	tbl := tables[0]
+	if len(tbl) != 4 {
+		t.Fatalf("expected 4 rows after append, got %d", len(tbl))
+	}
+	last := tbl[len(tbl)-1]
+	if last[0] != "Gamma" || last[1] != "300" {
+		t.Errorf("last row = %v, want [Gamma 300]", last)
+	}
+}
+
+func TestAppendTableRowFewerCells(t *testing.T) {
+	u := buildFixtureDocxForTableUpdate(t)
+	defer u.Cleanup()
+
+	// Provide only one cell value for a 2-column table.
+	if err := u.AppendTableRow(1, []string{"Delta"}); err != nil {
+		t.Fatalf("AppendTableRow: %v", err)
+	}
+
+	tables, err := u.GetTableText()
+	if err != nil {
+		t.Fatalf("GetTableText: %v", err)
+	}
+	tbl := tables[0]
+	last := tbl[len(tbl)-1]
+	if last[0] != "Delta" {
+		t.Errorf("cell[0] = %q, want Delta", last[0])
+	}
+	if last[1] != "" {
+		t.Errorf("cell[1] = %q, want empty", last[1])
+	}
+}
+
+func TestAppendTableRowValidation(t *testing.T) {
+	u := buildFixtureDocxForTableUpdate(t)
+	defer u.Cleanup()
+
+	if err := u.AppendTableRow(0, []string{"x"}); err == nil {
+		t.Error("expected error for tableIndex=0")
+	}
+	if err := u.AppendTableRow(99, []string{"x"}); err == nil {
+		t.Error("expected error for non-existent table")
 	}
 }
