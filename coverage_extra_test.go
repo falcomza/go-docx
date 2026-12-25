@@ -544,28 +544,6 @@ func TestGenerateLegendXML(t *testing.T) {
 	}
 }
 
-func TestFindAllSeriesTags(t *testing.T) {
-	content := `<c:barChart><c:ser><c:idx val="0"/></c:ser><c:ser><c:idx val="1"/></c:ser><c:axId val="1"/></c:barChart>`
-
-	positions := findAllSeriesTags(content, "c:")
-	if len(positions) != 2 {
-		t.Errorf("expected 2 series tags, got %d", len(positions))
-	}
-}
-
-func TestCopyNonSeriesElements(t *testing.T) {
-	content := `<c:barChart><c:ser><c:idx/></c:ser><c:axId val="123"/><c:gapWidth val="150"/></c:barChart>`
-
-	result := copyNonSeriesElements(content, "c:")
-
-	if !strings.Contains(result, "axId") {
-		t.Error("expected axId in result")
-	}
-	if !strings.Contains(result, "gapWidth") {
-		t.Error("expected gapWidth in result")
-	}
-}
-
 func TestApplyAxisDefaults(t *testing.T) {
 	t.Run("category axis defaults", func(t *testing.T) {
 		axis := applyAxisDefaults(nil, true)

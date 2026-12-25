@@ -84,6 +84,21 @@ var (
 	// is safe. Used for run-normalization before placeholder substitution.
 	runBlockPattern = regexp.MustCompile(`(?s)<w:r(?:\s[^>]*)?>.*?</w:r>`)
 
+	// textOnlyRunPattern matches what follows <w:rPr> in a run that contains only
+	// <w:t> elements. Such runs can be merged without losing content. Word's cached
+	// <w:lastRenderedPageBreak/> hint is allowed too: it is safe to drop.
+	textOnlyRunPattern = regexp.MustCompile(`^\s*(?:(?:<w:t(?:\s[^>]*)?>[^<]*</w:t>|<w:lastRenderedPageBreak/>)\s*)*</w:r>$`)
+
+	// paraTagPattern matches opening, self-closing and closing <w:p> tags only
+	// (not <w:pPr>, <w:pStyle>, …).
+	paraTagPattern = regexp.MustCompile(`<w:p(?:\s[^>]*)?/?>|</w:p>`)
+
+	// inlineImagePattern matches an inline drawing holding an embedded picture.
+	inlineImagePattern = regexp.MustCompile(`(?s)<wp:inline.*?<a:blip[^>]*r:embed="[^"]*"[^>]*>.*?</wp:inline>`)
+
+	// inlineChartPattern matches an inline drawing holding a chart.
+	inlineChartPattern = regexp.MustCompile(`(?s)<wp:inline.*?<c:chart[^>]*r:id="[^"]*"[^>]*>.*?</wp:inline>`)
+
 	// runRprPattern extracts the <w:rPr> run-properties block from within a run.
 	// Handles both non-empty (<w:rPr>…</w:rPr>) and self-closing (<w:rPr/>) forms.
 	runRprPattern = regexp.MustCompile(`(?s)<w:rPr(?:\s[^>]*)?(?:/>|>.*?</w:rPr>)`)

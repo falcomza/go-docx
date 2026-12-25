@@ -235,8 +235,8 @@ func (u *Updater) ensureTableCellStyles(styleNames ...string) error {
 		}
 		// Check whether a style with this styleId is already present.
 		// We look for the attribute value in both single- and double-quote form.
-		idAttrDouble := fmt.Sprintf(`w:styleId="%s"`, name)
-		idAttrSingle := fmt.Sprintf(`w:styleId='%s'`, name)
+		idAttrDouble := fmt.Sprintf(`w:styleId="%s"`, xmlEscape(name))
+		idAttrSingle := fmt.Sprintf(`w:styleId='%s'`, xmlEscape(name))
 		if bytes.Contains(raw, []byte(idAttrDouble)) || bytes.Contains(raw, []byte(idAttrSingle)) {
 			continue // already defined
 		}
@@ -380,18 +380,18 @@ func generateTableXML(opts TableOptions) []byte {
 
 	// Table style
 	if opts.TableStyle != "" {
-		buf.WriteString(fmt.Sprintf(`<w:tblStyle w:val="%s"/>`, opts.TableStyle))
+		buf.WriteString(fmt.Sprintf(`<w:tblStyle w:val="%s"/>`, xmlEscape(string(opts.TableStyle))))
 	}
 
 	// Table width
 	if opts.TableWidthType == TableWidthAuto {
 		buf.WriteString(`<w:tblW w:w="0" w:type="auto"/>`)
 	} else {
-		buf.WriteString(fmt.Sprintf(`<w:tblW w:w="%d" w:type="%s"/>`, opts.TableWidth, opts.TableWidthType))
+		buf.WriteString(fmt.Sprintf(`<w:tblW w:w="%d" w:type="%s"/>`, opts.TableWidth, xmlEscape(string(opts.TableWidthType))))
 	}
 
 	// Table alignment (w:jc must follow w:tblW and precede w:tblBorders per OOXML CT_TblPr sequence)
-	buf.WriteString(fmt.Sprintf(`<w:jc w:val="%s"/>`, opts.TableAlignment))
+	buf.WriteString(fmt.Sprintf(`<w:jc w:val="%s"/>`, xmlEscape(string(opts.TableAlignment))))
 
 	// Table borders
 	buf.WriteString(generateTableBorders(opts))
@@ -446,6 +446,7 @@ func generateTableBorders(opts TableOptions) string {
 		</w:tblBorders>`
 	}
 
+	style, color := xmlEscape(string(opts.BorderStyle)), xmlEscape(opts.BorderColor)
 	return fmt.Sprintf(`<w:tblBorders>
 		<w:top w:val="%s" w:sz="%d" w:color="%s"/>
 		<w:left w:val="%s" w:sz="%d" w:color="%s"/>
@@ -454,12 +455,12 @@ func generateTableBorders(opts TableOptions) string {
 		<w:insideH w:val="%s" w:sz="%d" w:color="%s"/>
 		<w:insideV w:val="%s" w:sz="%d" w:color="%s"/>
 	</w:tblBorders>`,
-		opts.BorderStyle, opts.BorderSize, opts.BorderColor,
-		opts.BorderStyle, opts.BorderSize, opts.BorderColor,
-		opts.BorderStyle, opts.BorderSize, opts.BorderColor,
-		opts.BorderStyle, opts.BorderSize, opts.BorderColor,
-		opts.BorderStyle, opts.BorderSize, opts.BorderColor,
-		opts.BorderStyle, opts.BorderSize, opts.BorderColor)
+		style, opts.BorderSize, color,
+		style, opts.BorderSize, color,
+		style, opts.BorderSize, color,
+		style, opts.BorderSize, color,
+		style, opts.BorderSize, color,
+		style, opts.BorderSize, color)
 }
 
 // calculateProportionalColumnWidths calculates column widths based on content length
@@ -598,7 +599,7 @@ func generateHeaderRow(opts TableOptions) string {
 		if height == 0 {
 			height = 360 // Default minimum if rule is specified but height is 0
 		}
-		buf.WriteString(fmt.Sprintf(`<w:trHeight w:val="%d" w:hRule="%s"/>`, height, opts.HeaderHeightRule))
+		buf.WriteString(fmt.Sprintf(`<w:trHeight w:val="%d" w:hRule="%s"/>`, height, xmlEscape(string(opts.HeaderHeightRule))))
 	}
 	buf.WriteString("</w:trPr>")
 
@@ -676,7 +677,7 @@ func generateDataRow(opts TableOptions, rowData []string, isAlternate bool) stri
 		if height == 0 {
 			height = 360 // Default minimum if rule is specified but height is 0
 		}
-		buf.WriteString(fmt.Sprintf(`<w:trHeight w:val="%d" w:hRule="%s"/>`, height, opts.RowHeightRule))
+		buf.WriteString(fmt.Sprintf(`<w:trHeight w:val="%d" w:hRule="%s"/>`, height, xmlEscape(string(opts.RowHeightRule))))
 	}
 	buf.WriteString("</w:trPr>")
 
@@ -718,11 +719,11 @@ func generateCell(content string, align CellAlignment, vAlign VerticalAlignment,
 
 	// Background color (w:shd must precede w:vAlign per OOXML CT_TcPr sequence)
 	if background != "" {
-		buf.WriteString(fmt.Sprintf(`<w:shd w:val="clear" w:color="auto" w:fill="%s"/>`, background))
+		buf.WriteString(fmt.Sprintf(`<w:shd w:val="clear" w:color="auto" w:fill="%s"/>`, xmlEscape(background)))
 	}
 
 	// Vertical alignment
-	buf.WriteString(fmt.Sprintf(`<w:vAlign w:val="%s"/>`, vAlign))
+	buf.WriteString(fmt.Sprintf(`<w:vAlign w:val="%s"/>`, xmlEscape(string(vAlign))))
 
 	buf.WriteString("</w:tcPr>")
 
@@ -735,7 +736,7 @@ func generateCell(content string, align CellAlignment, vAlign VerticalAlignment,
 	if styleName != "" {
 		buf.WriteString(fmt.Sprintf(`<w:pStyle w:val="%s"/>`, xmlEscape(styleName)))
 	}
-	buf.WriteString(fmt.Sprintf(`<w:jc w:val="%s"/>`, align))
+	buf.WriteString(fmt.Sprintf(`<w:jc w:val="%s"/>`, xmlEscape(string(align))))
 	buf.WriteString("</w:pPr>")
 
 	// Text run
@@ -756,7 +757,7 @@ func generateCell(content string, align CellAlignment, vAlign VerticalAlignment,
 			buf.WriteString(fmt.Sprintf(`<w:szCs w:val="%d"/>`, style.FontSize))
 		}
 		if style.FontColor != "" {
-			buf.WriteString(fmt.Sprintf(`<w:color w:val="%s"/>`, style.FontColor))
+			buf.WriteString(fmt.Sprintf(`<w:color w:val="%s"/>`, xmlEscape(style.FontColor)))
 		}
 		buf.WriteString("</w:rPr>")
 	}

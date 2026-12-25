@@ -3,7 +3,7 @@
 ## Go Backend Integration Guide
 
 **Version**: 1.0.0
-**Go Version**: 1.26+
+**Go Version**: 1.27+
 **Import Path**: `github.com/falcomza/go-docx`
 
 ---
@@ -77,7 +77,7 @@ The DOCX Chart Updater is a Go library for programmatically manipulating Microso
 - Inserted chart workbooks align series headers/data columns with chart formulas (`B..` for regular charts, `C..` when scatter X values occupy column `B`).
 - Line chart series emit `c:marker` in schema-compliant `c:ser` child order for Microsoft 365 validation.
 - `GetChartData` reads chart titles from both rich text (`a:t`) and value (`c:v`) title representations.
-- Chart XML series and embedded workbook `sheetData` are regenerated during updates; workbook styling/formatting is not preserved.
+- `UpdateChart` keeps chart layout and series formatting; the embedded workbook's `sheetData` is regenerated, so its cell formatting is not preserved.
 - Namespace prefix normalization and prefix differences in output XML are expected and standards-compliant.
 
 ---
@@ -587,6 +587,13 @@ Inserts a section break.
 #### `InsertHyperlink(text, urlStr string, opts HyperlinkOptions) error`
 
 Inserts an external hyperlink with styling options.
+
+Accepted schemes are `http`, `https`, `mailto`, `tel` and `file`. Others return an error with code
+`ErrCodeInvalidURL`. The same rule applies to `RunOptions.URL`, which also accepts relative and UNC paths.
+To allow more schemes for a document, call `updater.AllowURLSchemes("ftp")`.
+
+> `file:` links to a network share can make Windows send the reader's credentials to that server.
+> Do not build them from untrusted input.
 
 **Options:**
 ```go

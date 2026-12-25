@@ -14,16 +14,24 @@ import (
 	"strings"
 )
 
-func updateEmbeddedWorkbook(xlsxPath string, data ChartData) error {
+// updateWorkbookContent returns the embedded workbook with its first worksheet
+// replaced by data, and that worksheet's name. Nothing is written to disk.
+// numericCategories stores categories as numbers, as scatter X values require.
+func updateWorkbookContent(xlsxPath string, data ChartData, numericCategories bool) (content []byte, sheetName string, err error) {
 	xlsxRaw, err := os.ReadFile(xlsxPath)
 	if err != nil {
-		return fmt.Errorf("read embedded workbook: %w", err)
+		return nil, "", fmt.Errorf("read embedded workbook: %w", err)
 	}
 
 	zr, err := zip.NewReader(bytes.NewReader(xlsxRaw), int64(len(xlsxRaw)))
 	if err != nil {
-		return fmt.Errorf("open workbook zip: %w", err)
+		return nil, "", fmt.Errorf("open workbook zip: %w", err)
 	}
+
+	if len(zr.File) > maxZipEntries {
+		return nil, "", fmt.Errorf("workbook has %d entries, maximum allowed is %d", len(zr.File), maxZipEntries)
+	}
+	remaining := maxExtractedFileSize // the whole workbook is held in memory
 
 	entries := make(map[string][]byte, len(zr.File))
 	names := make([]string, 0, len(zr.File))
@@ -31,30 +39,35 @@ func updateEmbeddedWorkbook(xlsxPath string, data ChartData) error {
 	for _, f := range zr.File {
 		rc, err := f.Open()
 		if err != nil {
-			return fmt.Errorf("open workbook entry %s: %w", f.Name, err)
+			return nil, "", fmt.Errorf("open workbook entry %s: %w", f.Name, err)
 		}
 
-		content, err := io.ReadAll(rc)
+		entry, err := io.ReadAll(io.LimitReader(rc, remaining+1))
 		if err != nil {
 			rc.Close()
-			return fmt.Errorf("read workbook entry %s: %w", f.Name, err)
+			return nil, "", fmt.Errorf("read workbook entry %s: %w", f.Name, err)
 		}
 
 		if err := rc.Close(); err != nil {
-			return fmt.Errorf("close workbook entry %s: %w", f.Name, err)
+			return nil, "", fmt.Errorf("close workbook entry %s: %w", f.Name, err)
 		}
 
-		entries[f.Name] = content
+		if int64(len(entry)) > remaining {
+			return nil, "", fmt.Errorf("workbook contents exceed maximum allowed size (%d bytes)", maxExtractedFileSize)
+		}
+		remaining -= int64(len(entry))
+
+		entries[f.Name] = entry
 		names = append(names, f.Name)
 	}
 
 	sort.Strings(names)
 	worksheetPath, err := resolveWorksheetPath(entries, names)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	if worksheetPath == "" {
-		return fmt.Errorf("no worksheet found in embedded workbook")
+		return nil, "", fmt.Errorf("no worksheet found in embedded workbook")
 	}
 
 	useSharedStrings := false
@@ -63,15 +76,15 @@ func updateEmbeddedWorkbook(xlsxPath string, data ChartData) error {
 		useSharedStrings = true
 		updatedSharedStrings, indexes, err := updateSharedStringsXML(sharedStringsRaw, data)
 		if err != nil {
-			return err
+			return nil, "", err
 		}
 		entries["xl/sharedStrings.xml"] = updatedSharedStrings
 		stringIndexes = indexes
 	}
 
-	updatedWorksheet, err := updateWorksheetXML(entries[worksheetPath], data, useSharedStrings, stringIndexes)
+	updatedWorksheet, err := updateWorksheetXML(entries[worksheetPath], data, numericCategories, useSharedStrings, stringIndexes)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	entries[worksheetPath] = updatedWorksheet
 
@@ -80,24 +93,26 @@ func updateEmbeddedWorkbook(xlsxPath string, data ChartData) error {
 	for _, name := range names {
 		w, err := zw.Create(name)
 		if err != nil {
-			return fmt.Errorf("create workbook entry %s: %w", name, err)
+			return nil, "", fmt.Errorf("create workbook entry %s: %w", name, err)
 		}
 		if _, err := w.Write(entries[name]); err != nil {
-			return fmt.Errorf("write workbook entry %s: %w", name, err)
+			return nil, "", fmt.Errorf("write workbook entry %s: %w", name, err)
 		}
 	}
 	if err := zw.Close(); err != nil {
-		return fmt.Errorf("close workbook writer: %w", err)
+		return nil, "", fmt.Errorf("close workbook writer: %w", err)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(xlsxPath), 0o755); err != nil {
-		return fmt.Errorf("create workbook parent dir: %w", err)
-	}
-	if err := atomicWriteFile(xlsxPath, buf.Bytes(), 0o644); err != nil {
-		return fmt.Errorf("write embedded workbook: %w", err)
-	}
+	return buf.Bytes(), firstSheetName(entries["xl/workbook.xml"]), nil
+}
 
-	return nil
+// firstSheetName returns the name of the first worksheet, or "" if unknown.
+func firstSheetName(workbookRaw []byte) string {
+	var wb workbookXML
+	if err := xml.Unmarshal(workbookRaw, &wb); err != nil || len(wb.Sheets) == 0 {
+		return ""
+	}
+	return wb.Sheets[0].Name
 }
 
 func firstWorksheetPath(names []string) string {
@@ -154,18 +169,19 @@ type workbookXML struct {
 }
 
 type workbookSheet struct {
+	Name  string `xml:"name,attr"`
 	RelID string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
 }
 
-func updateWorksheetXML(existing []byte, data ChartData, useSharedStrings bool, stringIndexes map[string]int) ([]byte, error) {
+func updateWorksheetXML(existing []byte, data ChartData, numericCategories, useSharedStrings bool, stringIndexes map[string]int) ([]byte, error) {
 	updated := string(existing)
-	newSheetData := buildSheetDataXML(data, useSharedStrings, stringIndexes)
+	newSheetData := buildSheetDataXML(data, numericCategories, useSharedStrings, stringIndexes)
 
 	reSheetData := regexp.MustCompile(`(?s)<sheetData\b[^>]*>.*?</sheetData>`)
 	if !reSheetData.MatchString(updated) {
 		return nil, fmt.Errorf("worksheet has no sheetData element")
 	}
-	updated = reSheetData.ReplaceAllString(updated, newSheetData)
+	updated = reSheetData.ReplaceAllLiteralString(updated, newSheetData)
 
 	lastCol := columnLetters(len(data.Series) + 1)
 	lastRow := len(data.Categories) + 1
@@ -173,13 +189,13 @@ func updateWorksheetXML(existing []byte, data ChartData, useSharedStrings bool, 
 
 	reDimension := regexp.MustCompile(`<dimension\b[^>]*ref=\"[^\"]*\"[^>]*/>`)
 	if reDimension.MatchString(updated) {
-		updated = reDimension.ReplaceAllString(updated, newDimension)
+		updated = reDimension.ReplaceAllLiteralString(updated, newDimension)
 	}
 
 	return []byte(updated), nil
 }
 
-func buildSheetDataXML(data ChartData, useSharedStrings bool, stringIndexes map[string]int) string {
+func buildSheetDataXML(data ChartData, numericCategories, useSharedStrings bool, stringIndexes map[string]int) string {
 	var b strings.Builder
 	b.WriteString(`<sheetData>`)
 
@@ -194,7 +210,13 @@ func buildSheetDataXML(data ChartData, useSharedStrings bool, stringIndexes map[
 	for rowIdx, cat := range data.Categories {
 		r := rowIdx + 2
 		b.WriteString(`<row r="` + strconv.Itoa(r) + `">`)
-		b.WriteString(stringCell(cellRef(1, r), cat, useSharedStrings, stringIndexes))
+		catCell := stringCell(cellRef(1, r), cat, useSharedStrings, stringIndexes)
+		if numericCategories {
+			if x, err := strconv.ParseFloat(strings.TrimSpace(cat), 64); err == nil {
+				catCell = numberCell(cellRef(1, r), x)
+			}
+		}
+		b.WriteString(catCell)
 		for sIdx, s := range data.Series {
 			value := 0.0
 			if rowIdx < len(s.Values) {

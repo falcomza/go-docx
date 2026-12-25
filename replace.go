@@ -157,6 +157,7 @@ func mergeCompatibleRuns(para []byte) []byte {
 		rpr          string // empty string if the run has no <w:rPr>
 		text         string // decoded text from all <w:t> elements in the run
 		needPreserve bool   // whether xml:space="preserve" is required
+		textOnly     bool   // run holds nothing but <w:rPr> and <w:t>
 	}
 
 	// Locate every <w:r> element and record its position and content.
@@ -169,6 +170,10 @@ func mergeCompatibleRuns(para []byte) []byte {
 	for _, loc := range rawLocs {
 		runStr := s[loc[0]:loc[1]]
 		rpr := runRprPattern.FindString(runStr)
+		// Runs holding anything else (images, breaks, tabs, fields, notes) must
+		// never be rebuilt from their text, or that content would be lost.
+		_, inner, _ := strings.Cut(runStr, ">")
+		textOnly := textOnlyRunPattern.MatchString(strings.TrimPrefix(strings.TrimSpace(inner), rpr))
 
 		// Collect and decode text from any <w:t> elements inside this run.
 		var sb strings.Builder
@@ -190,6 +195,7 @@ func mergeCompatibleRuns(para []byte) []byte {
 			rpr:          rpr,
 			text:         text,
 			needPreserve: needPreserve,
+			textOnly:     textOnly,
 		})
 	}
 
@@ -199,6 +205,8 @@ func mergeCompatibleRuns(para []byte) []byte {
 		rpr          string
 		text         string
 		needPreserve bool
+		textOnly     bool
+		runs         int // number of original runs in this span
 	}
 
 	merged := make([]mergedSpan, 0, len(spans))
@@ -208,6 +216,8 @@ func mergeCompatibleRuns(para []byte) []byte {
 		rpr:          spans[0].rpr,
 		text:         spans[0].text,
 		needPreserve: spans[0].needPreserve,
+		textOnly:     spans[0].textOnly,
+		runs:         1,
 	}
 	for i := 1; i < len(spans); i++ {
 		// Only merge if (a) same run properties AND (b) nothing between the two
@@ -215,10 +225,11 @@ func mergeCompatibleRuns(para []byte) []byte {
 		// </w:hyperlink>, <w:bookmarkEnd/>, </w:ins>) means the runs are in
 		// different structural contexts and must not be collapsed.
 		between := s[cur.end:spans[i].start]
-		if spans[i].rpr == cur.rpr && !strings.ContainsAny(between, "<>") {
+		if cur.textOnly && spans[i].textOnly && spans[i].rpr == cur.rpr && !strings.ContainsAny(between, "<>") {
 			// Same run properties with no intervening markup — safe to merge.
 			cur.end = spans[i].end
 			cur.text += spans[i].text
+			cur.runs++
 			if spans[i].needPreserve {
 				cur.needPreserve = true
 			}
@@ -230,6 +241,8 @@ func mergeCompatibleRuns(para []byte) []byte {
 				rpr:          spans[i].rpr,
 				text:         spans[i].text,
 				needPreserve: spans[i].needPreserve,
+				textOnly:     spans[i].textOnly,
+				runs:         1,
 			}
 		}
 	}
@@ -247,6 +260,11 @@ func mergeCompatibleRuns(para []byte) []byte {
 	pos := 0
 	for _, m := range merged {
 		out.WriteString(s[pos:m.start])
+		if m.runs == 1 {
+			out.WriteString(s[m.start:m.end]) // not merged: keep verbatim
+			pos = m.end
+			continue
+		}
 		out.WriteString("<w:r>")
 		if m.rpr != "" {
 			out.WriteString(m.rpr)
@@ -263,6 +281,17 @@ func mergeCompatibleRuns(para []byte) []byte {
 	out.WriteString(s[pos:])
 
 	return []byte(out.String())
+}
+
+// setTextRunContent returns the <w:t> element match with its content, located at
+// loc by textContentPattern, replaced by text. It adds xml:space="preserve" when
+// text has leading or trailing whitespace, which Word would otherwise drop.
+func setTextRunContent(match string, loc []int, text string) string {
+	openTag := match[:loc[2]]
+	if strings.TrimSpace(text) != text && !strings.Contains(openTag, "xml:space") {
+		openTag = `<w:t xml:space="preserve"` + strings.TrimPrefix(openTag, "<w:t")
+	}
+	return openTag + xmlEscape(text) + match[loc[3]:]
 }
 
 // replaceInFile replaces text in a single XML file.
@@ -336,12 +365,15 @@ func (u *Updater) replaceTextInXML(raw []byte, old, new string, opts ReplaceOpti
 
 		// Extract the text content
 		// Match the full element: <w:t> or <w:t xml:space="preserve">text</w:t>
-		matches := textContentPattern.FindStringSubmatch(match)
-		if len(matches) < 2 {
+		loc := textContentPattern.FindStringSubmatchIndex(match)
+		if loc == nil {
 			return match
 		}
 
-		rawText := matches[1]
+		rawText := match[loc[2]:loc[3]]
+		if strings.Contains(rawText, "<") {
+			return match // spans markup, e.g. after a self-closing <w:t/>
+		}
 		text := xmlUnescape(rawText)
 		var replacedText string
 
@@ -356,7 +388,6 @@ func (u *Updater) replaceTextInXML(raw []byte, old, new string, opts ReplaceOpti
 			})
 		} else if opts.MatchCase {
 			// Case-sensitive simple replacement
-			replacedText = strings.ReplaceAll(text, old, new)
 			occurrences := strings.Count(text, old)
 			if occurrences > 0 {
 				if opts.MaxReplacements > 0 {
@@ -368,6 +399,7 @@ func (u *Updater) replaceTextInXML(raw []byte, old, new string, opts ReplaceOpti
 				*count += occurrences
 				replaced += occurrences
 			}
+			replacedText = strings.Replace(text, old, new, occurrences)
 		} else {
 			// Case-insensitive replacement
 			replacedText = caseInsensitiveRe.ReplaceAllStringFunc(text, func(m string) string {
@@ -381,7 +413,7 @@ func (u *Updater) replaceTextInXML(raw []byte, old, new string, opts ReplaceOpti
 		}
 
 		if replacedText != text {
-			return strings.Replace(match, rawText, xmlEscape(replacedText), 1)
+			return setTextRunContent(match, loc, replacedText)
 		}
 		return match
 	})
@@ -404,11 +436,14 @@ func (u *Updater) replaceRegexInXML(raw []byte, pattern *regexp.Regexp, replacem
 
 		// Extract the text content
 		// Match the full element: <w:t> or <w:t xml:space="preserve">text</w:t>
-		matches := textContentPattern.FindStringSubmatch(match)
-		if len(matches) < 2 {
+		loc := textContentPattern.FindStringSubmatchIndex(match)
+		if loc == nil {
 			return match
 		}
-		rawText := matches[1]
+		rawText := match[loc[2]:loc[3]]
+		if strings.Contains(rawText, "<") {
+			return match // spans markup, e.g. after a self-closing <w:t/>
+		}
 		text := xmlUnescape(rawText)
 		replacedText := pattern.ReplaceAllStringFunc(text, func(m string) string {
 			if opts.MaxReplacements > 0 && *count >= opts.MaxReplacements {
@@ -420,7 +455,7 @@ func (u *Updater) replaceRegexInXML(raw []byte, pattern *regexp.Regexp, replacem
 		})
 
 		if replacedText != text {
-			return strings.Replace(match, rawText, xmlEscape(replacedText), 1)
+			return setTextRunContent(match, loc, replacedText)
 		}
 		return match
 	})

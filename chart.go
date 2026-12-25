@@ -315,7 +315,7 @@ func generateChartXML(opts ChartOptions) []byte {
 
 	// Chart properties
 	buf.WriteString(fmt.Sprintf(`<c:date1904 val="%d"/>`, boolToInt(opts.Properties.Date1904)))
-	buf.WriteString(fmt.Sprintf(`<c:lang val="%s"/>`, opts.Properties.Language))
+	buf.WriteString(fmt.Sprintf(`<c:lang val="%s"/>`, xmlEscape(string(opts.Properties.Language))))
 	buf.WriteString(fmt.Sprintf(`<c:roundedCorners val="%d"/>`, boolToInt(opts.Properties.RoundedCorners)))
 
 	// Chart style (if not default)
@@ -364,7 +364,7 @@ func generateChartXML(opts ChartOptions) []byte {
 	}
 
 	buf.WriteString(fmt.Sprintf(`<c:plotVisOnly val="%d"/>`, boolToInt(opts.Properties.PlotVisibleOnly)))
-	buf.WriteString(fmt.Sprintf(`<c:dispBlanksAs val="%s"/>`, opts.Properties.DisplayBlanksAs))
+	buf.WriteString(fmt.Sprintf(`<c:dispBlanksAs val="%s"/>`, xmlEscape(string(opts.Properties.DisplayBlanksAs))))
 	buf.WriteString(fmt.Sprintf(`<c:showDLblsOverMax val="%d"/>`, boolToInt(opts.Properties.ShowDataLabelsOverMax)))
 
 	buf.WriteString(`</c:chart>`)
@@ -384,8 +384,8 @@ func generateBarChartXML(opts ChartOptions) string {
 	var buf bytes.Buffer
 
 	buf.WriteString(`<c:barChart>`)
-	buf.WriteString(fmt.Sprintf(`<c:barDir val="%s"/>`, opts.BarChartOptions.Direction))
-	buf.WriteString(fmt.Sprintf(`<c:grouping val="%s"/>`, opts.BarChartOptions.Grouping))
+	buf.WriteString(fmt.Sprintf(`<c:barDir val="%s"/>`, xmlEscape(string(opts.BarChartOptions.Direction))))
+	buf.WriteString(fmt.Sprintf(`<c:grouping val="%s"/>`, xmlEscape(string(opts.BarChartOptions.Grouping))))
 	buf.WriteString(fmt.Sprintf(`<c:varyColors val="%d"/>`, boolToInt(opts.BarChartOptions.VaryColors)))
 
 	// Series
@@ -515,7 +515,7 @@ func generateScatterChartXML(opts ChartOptions) string {
 			scatterStyle = scOpts.ScatterStyle
 		}
 	}
-	buf.WriteString(fmt.Sprintf(`<c:scatterStyle val="%s"/>`, scatterStyle))
+	buf.WriteString(fmt.Sprintf(`<c:scatterStyle val="%s"/>`, xmlEscape(string(scatterStyle))))
 
 	varyColors := false
 	if scOpts := opts.ScatterChartOptions; scOpts != nil {
@@ -984,7 +984,7 @@ func generateTitleXML(title string, overlay bool) string {
 func generateLegendXML(legend *LegendOptions) string {
 	var buf bytes.Buffer
 	buf.WriteString(`<c:legend>`)
-	buf.WriteString(fmt.Sprintf(`<c:legendPos val="%s"/>`, legend.Position))
+	buf.WriteString(fmt.Sprintf(`<c:legendPos val="%s"/>`, xmlEscape(string(legend.Position))))
 	buf.WriteString(`<c:layout/>`)
 	buf.WriteString(fmt.Sprintf(`<c:overlay val="%d"/>`, boolToInt(legend.Overlay)))
 	buf.WriteString(`</c:legend>`)
@@ -1072,7 +1072,7 @@ func generateDataLabelsXML(labels *DataLabelOptions) string {
 	buf.WriteString(fmt.Sprintf(`<c:showPercent val="%d"/>`, boolToInt(labels.ShowPercent)))
 	buf.WriteString(`<c:showBubbleSize val="0"/>`)
 	if labels.Position != "" {
-		buf.WriteString(fmt.Sprintf(`<c:dLblPos val="%s"/>`, labels.Position))
+		buf.WriteString(fmt.Sprintf(`<c:dLblPos val="%s"/>`, xmlEscape(string(labels.Position))))
 	}
 	if labels.ShowLeaderLines {
 		buf.WriteString(`<c:showLeaderLines val="1"/>`)
@@ -1100,7 +1100,7 @@ func generateCategoryAxisXML(axis *AxisOptions) string {
 	buf.WriteString(`</c:scaling>`)
 
 	buf.WriteString(fmt.Sprintf(`<c:delete val="%d"/>`, boolToInt(!axis.Visible)))
-	buf.WriteString(fmt.Sprintf(`<c:axPos val="%s"/>`, axis.Position))
+	buf.WriteString(fmt.Sprintf(`<c:axPos val="%s"/>`, xmlEscape(string(axis.Position))))
 
 	// Major gridlines
 	if axis.MajorGridlines {
@@ -1112,10 +1112,10 @@ func generateCategoryAxisXML(axis *AxisOptions) string {
 		buf.WriteString(generateAxisTitleXML(axis.Title, axis.TitleOverlay))
 	}
 
-	buf.WriteString(fmt.Sprintf(`<c:numFmt formatCode="%s" sourceLinked="0"/>`, axis.NumberFormat))
-	buf.WriteString(fmt.Sprintf(`<c:majorTickMark val="%s"/>`, axis.MajorTickMark))
-	buf.WriteString(fmt.Sprintf(`<c:minorTickMark val="%s"/>`, axis.MinorTickMark))
-	buf.WriteString(fmt.Sprintf(`<c:tickLblPos val="%s"/>`, axis.TickLabelPos))
+	buf.WriteString(fmt.Sprintf(`<c:numFmt formatCode="%s" sourceLinked="0"/>`, xmlEscape(axis.NumberFormat)))
+	buf.WriteString(fmt.Sprintf(`<c:majorTickMark val="%s"/>`, xmlEscape(string(axis.MajorTickMark))))
+	buf.WriteString(fmt.Sprintf(`<c:minorTickMark val="%s"/>`, xmlEscape(string(axis.MinorTickMark))))
+	buf.WriteString(fmt.Sprintf(`<c:tickLblPos val="%s"/>`, xmlEscape(string(axis.TickLabelPos))))
 
 	buf.WriteString(`<c:crossAx val="2071991240"/>`)
 
@@ -1158,7 +1158,7 @@ func generateValueAxisXML(axis *AxisOptions) string {
 	buf.WriteString(`</c:scaling>`)
 
 	buf.WriteString(fmt.Sprintf(`<c:delete val="%d"/>`, boolToInt(!axis.Visible)))
-	buf.WriteString(fmt.Sprintf(`<c:axPos val="%s"/>`, axis.Position))
+	buf.WriteString(fmt.Sprintf(`<c:axPos val="%s"/>`, xmlEscape(string(axis.Position))))
 
 	// Major gridlines
 	if axis.MajorGridlines {
@@ -1170,7 +1170,7 @@ func generateValueAxisXML(axis *AxisOptions) string {
 		buf.WriteString(generateAxisTitleXML(axis.Title, axis.TitleOverlay))
 	}
 
-	buf.WriteString(fmt.Sprintf(`<c:numFmt formatCode="%s" sourceLinked="0"/>`, axis.NumberFormat))
+	buf.WriteString(fmt.Sprintf(`<c:numFmt formatCode="%s" sourceLinked="0"/>`, xmlEscape(axis.NumberFormat)))
 
 	if axis.MajorUnit != nil {
 		buf.WriteString(fmt.Sprintf(`<c:majorUnit val="%g"/>`, *axis.MajorUnit))
@@ -1179,9 +1179,9 @@ func generateValueAxisXML(axis *AxisOptions) string {
 		buf.WriteString(fmt.Sprintf(`<c:minorUnit val="%g"/>`, *axis.MinorUnit))
 	}
 
-	buf.WriteString(fmt.Sprintf(`<c:majorTickMark val="%s"/>`, axis.MajorTickMark))
-	buf.WriteString(fmt.Sprintf(`<c:minorTickMark val="%s"/>`, axis.MinorTickMark))
-	buf.WriteString(fmt.Sprintf(`<c:tickLblPos val="%s"/>`, axis.TickLabelPos))
+	buf.WriteString(fmt.Sprintf(`<c:majorTickMark val="%s"/>`, xmlEscape(string(axis.MajorTickMark))))
+	buf.WriteString(fmt.Sprintf(`<c:minorTickMark val="%s"/>`, xmlEscape(string(axis.MinorTickMark))))
+	buf.WriteString(fmt.Sprintf(`<c:tickLblPos val="%s"/>`, xmlEscape(string(axis.TickLabelPos))))
 
 	buf.WriteString(`<c:crossAx val="2071991400"/>`)
 

@@ -33,6 +33,9 @@ type Updater struct {
 	// the document's own heading styles (e.g. from an uploaded template) control all
 	// formatting. When true, AddHeading emits only <w:pStyle> for the heading level.
 	headingNumberingDisabled bool
+
+	// extraURLSchemes holds hyperlink schemes enabled through AllowURLSchemes.
+	extraURLSchemes map[string]bool
 }
 
 // NewBlank creates a new blank DOCX document from scratch without requiring a template.
@@ -204,6 +207,9 @@ func (u *Updater) Cleanup() error {
 }
 
 // UpdateChart updates one chart by index (1-based).
+// The chart keeps its formatting: only series names, categories and values are
+// replaced, plus the series colour when SeriesData.Color is set. Extra series are
+// removed, and added ones get the next automatic colour.
 func (u *Updater) UpdateChart(chartIndex int, data ChartData) error {
 	if u == nil {
 		return errors.New("updater is nil")
@@ -220,16 +226,32 @@ func (u *Updater) UpdateChart(chartIndex int, data ChartData) error {
 		return fmt.Errorf("chart file does not exist: %w", err)
 	}
 
-	if err := updateChartXML(chartPath, data); err != nil {
-		return fmt.Errorf("update chart xml: %w", err)
+	chartXML, err := os.ReadFile(chartPath)
+	if err != nil {
+		return fmt.Errorf("read chart xml: %w", err)
 	}
-
 	xlsxPath, err := u.findWorkbookPathForChart(chartIndex)
 	if err != nil {
 		return fmt.Errorf("resolve embedded workbook: %w", err)
 	}
-	if err := updateEmbeddedWorkbook(xlsxPath, data); err != nil {
+
+	// Prepare both parts before writing either, so that an error leaves the
+	// chart and its workbook consistent with each other.
+	isScatter := strings.Contains(string(chartXML), "<"+detectNamespacePrefix(string(chartXML))+"scatterChart>")
+	workbook, sheetName, err := updateWorkbookContent(xlsxPath, data, isScatter)
+	if err != nil {
 		return fmt.Errorf("update embedded workbook: %w", err)
+	}
+	updatedChart, err := updateChartXMLContent(chartXML, data, sheetName)
+	if err != nil {
+		return fmt.Errorf("update chart xml: %w", err)
+	}
+
+	if err := atomicWriteFile(xlsxPath, workbook, 0o644); err != nil {
+		return fmt.Errorf("write embedded workbook: %w", err)
+	}
+	if err := atomicWriteFile(chartPath, updatedChart, 0o644); err != nil {
+		return fmt.Errorf("write chart xml: %w", err)
 	}
 
 	return nil
@@ -280,6 +302,8 @@ func (u *Updater) SaveToWriter(w io.Writer) error {
 }
 
 // Save writes the updated DOCX to outputPath.
+// The document is written to a temporary file in the same directory first, so an
+// existing file is replaced only once the new one is complete.
 func (u *Updater) Save(outputPath string) error {
 	if u == nil {
 		return errors.New("updater is nil")
@@ -336,7 +360,10 @@ func (u *Updater) findWorkbookPathForChart(chartIndex int) (string, error) {
 	}
 
 	// Relationship targets are relative to the source part (chart#.xml), not the .rels folder.
-	resolved := filepath.Clean(filepath.Join(filepath.Dir(chartPath), filepath.FromSlash(target)))
+	resolved, err := resolvePartTarget(u.tempDir, filepath.Dir(chartPath), target)
+	if err != nil {
+		return "", fmt.Errorf("resolve workbook for chart%d: %w", chartIndex, err)
+	}
 	if _, statErr := os.Stat(resolved); statErr != nil {
 		return "", fmt.Errorf("workbook file %s for chart%d not found: %w", resolved, chartIndex, statErr)
 	}

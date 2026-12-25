@@ -340,7 +340,7 @@ func (u *Updater) updateCoreProperty(content, property, value string) string {
 	if re.MatchString(content) {
 		// Update existing
 		replacement := fmt.Sprintf(`<%s>%s</%s>`, property, escapedValue, property)
-		content = re.ReplaceAllString(content, replacement)
+		content = re.ReplaceAllLiteralString(content, replacement)
 	} else {
 		// Add new property before </cp:coreProperties>
 		newProp := fmt.Sprintf(`<%s>%s</%s>`, property, escapedValue, property)
@@ -370,7 +370,7 @@ func (u *Updater) updateCoreDateProperty(content, property, value string) string
 
 	if re.MatchString(content) {
 		// Update existing
-		content = re.ReplaceAllString(content, element)
+		content = re.ReplaceAllLiteralString(content, element)
 	} else {
 		// Add new property before </cp:coreProperties>
 		content = strings.Replace(content, "</cp:coreProperties>", element+"</cp:coreProperties>", 1)
@@ -399,7 +399,7 @@ func (u *Updater) updateAppProperty(content, property, value string) string {
 	if re.MatchString(content) {
 		// Update existing
 		replacement := fmt.Sprintf(`<%s>%s</%s>`, property, escapedValue, property)
-		content = re.ReplaceAllString(content, replacement)
+		content = re.ReplaceAllLiteralString(content, replacement)
 	} else {
 		// Add new property before </Properties>
 		newProp := fmt.Sprintf(`<%s>%s</%s>`, property, escapedValue, property)
@@ -467,21 +467,21 @@ func (u *Updater) generateCustomPropertiesXML(properties []CustomProperty) strin
 		case "lpwstr": // String
 			buf.WriteString(fmt.Sprintf(`<vt:lpwstr>%s</vt:lpwstr>`, xmlEscape(fmt.Sprintf("%v", prop.Value))))
 		case "i4": // Integer
-			buf.WriteString(fmt.Sprintf(`<vt:i4>%v</vt:i4>`, prop.Value))
+			buf.WriteString(fmt.Sprintf(`<vt:i4>%s</vt:i4>`, xmlEscape(fmt.Sprint(prop.Value))))
 		case "r8": // Float
-			buf.WriteString(fmt.Sprintf(`<vt:r8>%v</vt:r8>`, prop.Value))
+			buf.WriteString(fmt.Sprintf(`<vt:r8>%s</vt:r8>`, xmlEscape(fmt.Sprint(prop.Value))))
 		case "bool": // Boolean
-			buf.WriteString(fmt.Sprintf(`<vt:bool>%v</vt:bool>`, prop.Value))
+			buf.WriteString(fmt.Sprintf(`<vt:bool>%s</vt:bool>`, xmlEscape(fmt.Sprint(prop.Value))))
 		case "date": // Date
 			if t, ok := prop.Value.(time.Time); ok {
 				// Convert to Windows FILETIME format (100-nanosecond intervals since Jan 1, 1601)
 				filetime := timeToFiletime(t)
 				buf.WriteString(fmt.Sprintf(`<vt:filetime>%s</vt:filetime>`, filetime))
 			} else {
-				buf.WriteString(fmt.Sprintf(`<vt:lpwstr>%v</vt:lpwstr>`, prop.Value))
+				buf.WriteString(fmt.Sprintf(`<vt:lpwstr>%s</vt:lpwstr>`, xmlEscape(fmt.Sprint(prop.Value))))
 			}
 		default:
-			buf.WriteString(fmt.Sprintf(`<vt:lpwstr>%v</vt:lpwstr>`, prop.Value))
+			buf.WriteString(fmt.Sprintf(`<vt:lpwstr>%s</vt:lpwstr>`, xmlEscape(fmt.Sprint(prop.Value))))
 		}
 
 		buf.WriteString(`</property>`)

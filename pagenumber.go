@@ -70,11 +70,11 @@ func setPageNumberInSectPr(docXML []byte, opts PageNumberOptions) ([]byte, error
 	// Build the pgNumType element
 	var pgNumType string
 	if opts.Start > 0 && opts.Format != "" {
-		pgNumType = fmt.Sprintf(`<w:pgNumType w:start="%d" w:fmt="%s"/>`, opts.Start, opts.Format)
+		pgNumType = fmt.Sprintf(`<w:pgNumType w:start="%d" w:fmt="%s"/>`, opts.Start, xmlEscape(string(opts.Format)))
 	} else if opts.Start > 0 {
 		pgNumType = fmt.Sprintf(`<w:pgNumType w:start="%d"/>`, opts.Start)
 	} else if opts.Format != "" {
-		pgNumType = fmt.Sprintf(`<w:pgNumType w:fmt="%s"/>`, opts.Format)
+		pgNumType = fmt.Sprintf(`<w:pgNumType w:fmt="%s"/>`, xmlEscape(string(opts.Format)))
 	} else {
 		return docXML, nil
 	}
@@ -108,7 +108,7 @@ func setPageNumberInSectPr(docXML []byte, opts PageNumberOptions) ([]byte, error
 	existingPattern := regexp.MustCompile(`<w:pgNumType[^/]*/>`)
 	if existingPattern.Match(sectPrContent) {
 		// Replace existing pgNumType
-		updatedSectPr := existingPattern.ReplaceAll(sectPrContent, []byte(pgNumType))
+		updatedSectPr := existingPattern.ReplaceAllLiteral(sectPrContent, []byte(pgNumType))
 		result := make([]byte, 0, len(docXML))
 		result = append(result, docXML[:sectPrStart]...)
 		result = append(result, updatedSectPr...)

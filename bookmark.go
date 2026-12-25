@@ -239,7 +239,7 @@ func generateEmptyBookmarkXML(name string, id int, opts BookmarkOptions) []byte 
 	// Add paragraph properties if style is specified
 	if opts.Style != "" {
 		buf.WriteString("<w:pPr>")
-		buf.WriteString(fmt.Sprintf(`<w:pStyle w:val="%s"/>`, opts.Style))
+		buf.WriteString(fmt.Sprintf(`<w:pStyle w:val="%s"/>`, xmlEscape(string(opts.Style))))
 		buf.WriteString("</w:pPr>")
 	}
 
@@ -261,7 +261,7 @@ func generateBookmarkWithTextXML(name, text string, id int, opts BookmarkOptions
 	// Add paragraph properties
 	if opts.Style != "" {
 		buf.WriteString("<w:pPr>")
-		buf.WriteString(fmt.Sprintf(`<w:pStyle w:val="%s"/>`, opts.Style))
+		buf.WriteString(fmt.Sprintf(`<w:pStyle w:val="%s"/>`, xmlEscape(string(opts.Style))))
 		buf.WriteString("</w:pPr>")
 	}
 

@@ -1,7 +1,7 @@
 # DOCX Update Library - API Reference
 
 **Module**: `github.com/falcomza/go-docx`
-**Go Version**: 1.26+
+**Go Version**: 1.27+
 
 ---
 

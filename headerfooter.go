@@ -357,7 +357,7 @@ func (u *Updater) generateDateParagraph(format string) string {
 		dateFormat = "MMMM d, yyyy" // Default: January 1, 2026
 	}
 
-	buf.WriteString(fmt.Sprintf("<w:instrText xml:space=\"preserve\"> DATE \\@ \"%s\" </w:instrText>", dateFormat))
+	buf.WriteString(fmt.Sprintf("<w:instrText xml:space=\"preserve\"> DATE \\@ \"%s\" </w:instrText>", xmlEscape(dateFormat)))
 	buf.WriteString("</w:r><w:r>")
 	buf.WriteString("<w:fldChar w:fldCharType=\"separate\"/>")
 	buf.WriteString("</w:r><w:r>")
@@ -473,7 +473,7 @@ func (u *Updater) addHeaderFooterToSectPr(sectPr string, hdrFtrType string, hdrF
 	refPattern := fmt.Sprintf(`<w:%sReference w:type="%s"[^>]*/>`, hdrFtr, refType)
 	if matched, _ := regexp.MatchString(refPattern, sectPr); matched {
 		// Replace existing reference
-		sectPr = regexp.MustCompile(refPattern).ReplaceAllString(sectPr, refElement)
+		sectPr = regexp.MustCompile(refPattern).ReplaceAllLiteralString(sectPr, refElement)
 	} else {
 		// ECMA-376 §17.17.18 CT_SectPr sequence: headerReference/footerReference must appear
 		// at the beginning of <w:sectPr> content, before type/pgSz/pgMar/cols/etc.

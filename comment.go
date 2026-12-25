@@ -61,7 +61,7 @@ func (u *Updater) InsertComment(opts CommentOptions) error {
 		opts.Author = "Author"
 	}
 	if opts.Initials == "" && len(opts.Author) > 0 {
-		opts.Initials = string(opts.Author[0])
+		opts.Initials = string([]rune(opts.Author)[0])
 	}
 
 	commentID, err := u.ensureCommentsXML()

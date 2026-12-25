@@ -96,6 +96,8 @@ type RunOptions struct {
 	// URL sets an inline hyperlink on this run. When non-empty the run is emitted
 	// as a <w:hyperlink> element. Hyperlinks are always underlined; Color defaults
 	// to "0563C1" (Word's standard blue) but can be overridden by setting Color.
+	//
+	// Links with a disallowed scheme are rejected; see Updater.AllowURLSchemes.
 	URL string
 
 	// BookmarkRef sets an internal bookmark reference on this run. When non-empty the run
@@ -157,6 +159,9 @@ func (u *Updater) InsertParagraph(opts ParagraphOptions) error {
 	}
 	if opts.Text == "" && len(opts.Runs) == 0 {
 		return NewValidationError("text", "paragraph text cannot be empty: provide Text or at least one Run")
+	}
+	if err := u.checkRunURLs(opts.Runs); err != nil {
+		return err
 	}
 
 	// Default style to Normal if not specified
@@ -237,6 +242,9 @@ func (u *Updater) InsertParagraphs(paragraphs []ParagraphOptions) error {
 		if opts.Text == "" && len(opts.Runs) == 0 {
 			return fmt.Errorf("paragraph %d: %w", i,
 				NewValidationError("text", "paragraph text cannot be empty: provide Text or at least one Run"))
+		}
+		if err := u.checkRunURLs(opts.Runs); err != nil {
+			return fmt.Errorf("paragraph %d: %w", i, err)
 		}
 	}
 

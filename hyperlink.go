@@ -5,7 +5,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"unicode"
 )
 
 // HyperlinkOptions defines options for hyperlink insertion
@@ -42,7 +44,9 @@ func DefaultHyperlinkOptions() HyperlinkOptions {
 	}
 }
 
-// InsertHyperlink inserts a hyperlink into the document
+// InsertHyperlink inserts a hyperlink into the document.
+// Only http, https, mailto, tel and file links are accepted; use AllowURLSchemes
+// to enable others.
 func (u *Updater) InsertHyperlink(text, urlStr string, opts HyperlinkOptions) error {
 	if u == nil {
 		return fmt.Errorf("updater is nil")
@@ -54,7 +58,10 @@ func (u *Updater) InsertHyperlink(text, urlStr string, opts HyperlinkOptions) er
 		return NewValidationError("url", "hyperlink URL cannot be empty")
 	}
 
-	// Validate URL format
+	// Validate URL scheme and format
+	if err := u.checkURLScheme(urlStr); err != nil {
+		return err
+	}
 	if err := validateURL(urlStr); err != nil {
 		return err
 	}
@@ -185,7 +192,7 @@ func (u *Updater) generateHyperlinkXML(text, relID string, opts HyperlinkOptions
 	// Add paragraph properties
 	if opts.Style != "" {
 		buf.WriteString("<w:pPr>")
-		buf.WriteString(fmt.Sprintf(`<w:pStyle w:val="%s"/>`, opts.Style))
+		buf.WriteString(fmt.Sprintf(`<w:pStyle w:val="%s"/>`, xmlEscape(string(opts.Style))))
 		buf.WriteString("</w:pPr>")
 	}
 
@@ -209,7 +216,7 @@ func (u *Updater) generateHyperlinkXML(text, relID string, opts HyperlinkOptions
 
 	// Add color
 	if opts.Color != "" {
-		buf.WriteString(fmt.Sprintf(`<w:color w:val="%s"/>`, opts.Color))
+		buf.WriteString(fmt.Sprintf(`<w:color w:val="%s"/>`, xmlEscape(opts.Color)))
 	}
 
 	// Add underline
@@ -236,7 +243,7 @@ func (u *Updater) generateInternalHyperlinkXML(text, bookmarkName string, opts H
 	// Add paragraph properties
 	if opts.Style != "" {
 		buf.WriteString("<w:pPr>")
-		buf.WriteString(fmt.Sprintf(`<w:pStyle w:val="%s"/>`, opts.Style))
+		buf.WriteString(fmt.Sprintf(`<w:pStyle w:val="%s"/>`, xmlEscape(string(opts.Style))))
 		buf.WriteString("</w:pPr>")
 	}
 
@@ -260,7 +267,7 @@ func (u *Updater) generateInternalHyperlinkXML(text, bookmarkName string, opts H
 
 	// Add color
 	if opts.Color != "" {
-		buf.WriteString(fmt.Sprintf(`<w:color w:val="%s"/>`, opts.Color))
+		buf.WriteString(fmt.Sprintf(`<w:color w:val="%s"/>`, xmlEscape(opts.Color)))
 	}
 
 	// Add underline
@@ -300,23 +307,69 @@ func (u *Updater) insertHyperlinkAtPosition(docXML, hyperlinkXML []byte, opts Hy
 	}
 }
 
-// validateURL checks if the URL is valid
-func validateURL(urlStr string) error {
-	// Check if it's a valid URL
-	parsedURL, err := url.Parse(urlStr)
-	if err != nil {
-		return NewInvalidURLError(urlStr)
+// defaultURLSchemes are the hyperlink schemes accepted without opt-in.
+var defaultURLSchemes = map[string]bool{
+	"http": true, "https": true, "mailto": true, "tel": true, "file": true,
+}
+
+// urlSchemePattern matches a URI scheme as defined by RFC 3986, with its colon.
+var urlSchemePattern = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.\-]*):`)
+
+// AllowURLSchemes enables additional hyperlink schemes, such as "ftp", for this
+// document. By default only http, https, mailto, tel and file are accepted.
+// Never enable a scheme such as "javascript" for links from untrusted input.
+func (u *Updater) AllowURLSchemes(schemes ...string) {
+	if u == nil {
+		return
+	}
+	if u.extraURLSchemes == nil {
+		u.extraURLSchemes = make(map[string]bool)
+	}
+	for _, s := range schemes {
+		u.extraURLSchemes[strings.ToLower(strings.TrimSuffix(s, ":"))] = true
+	}
+}
+
+// checkURLScheme rejects links whose scheme is not allowed. Links without a
+// scheme (relative and UNC paths) and Windows drive paths are files, so they pass.
+func (u *Updater) checkURLScheme(link string) error {
+	// Word ignores surrounding whitespace, and control characters could hide a scheme.
+	trimmed := strings.TrimSpace(link)
+	if strings.ContainsFunc(trimmed, unicode.IsControl) {
+		return NewInvalidURLError(link)
 	}
 
-	// For web URLs, require a scheme
-	if parsedURL.Scheme == "" {
-		// Allow mailto: and other common schemes without explicit scheme
-		if !strings.HasPrefix(urlStr, "mailto:") &&
-			!strings.HasPrefix(urlStr, "file:") &&
-			!strings.HasPrefix(urlStr, "ftp:") {
-			return NewInvalidURLError(urlStr)
+	m := urlSchemePattern.FindStringSubmatch(trimmed)
+	if m == nil {
+		// A colon in the first path segment would be read as a malformed scheme.
+		if i := strings.IndexAny(trimmed, `:/\?#`); i >= 0 && trimmed[i] == ':' {
+			return NewInvalidURLError(link)
+		}
+		return nil
+	}
+
+	scheme := strings.ToLower(m[1])
+	if len(scheme) == 1 || defaultURLSchemes[scheme] || u.extraURLSchemes[scheme] {
+		return nil
+	}
+	return NewURLSchemeError(link, scheme)
+}
+
+// checkRunURLs validates the links of inline runs.
+func (u *Updater) checkRunURLs(runs []RunOptions) error {
+	for _, run := range runs {
+		if err := u.checkURLScheme(run.URL); err != nil {
+			return err
 		}
 	}
+	return nil
+}
 
+// validateURL checks that a link is a well-formed URL with a scheme.
+func validateURL(urlStr string) error {
+	parsedURL, err := url.Parse(urlStr)
+	if err != nil || parsedURL.Scheme == "" {
+		return NewInvalidURLError(urlStr)
+	}
 	return nil
 }

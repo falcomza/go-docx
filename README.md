@@ -1,6 +1,6 @@
 # DOCX Updater
 
-[![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev/)
+[![Go Version](https://img.shields.io/badge/Go-1.27+-00ADD8?style=flat&logo=go)](https://go.dev/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 A powerful Go library for programmatically manipulating Microsoft Word (DOCX) documents. Update charts, insert tables, add paragraphs, generate captions, and more—all with a clean, idiomatic Go API.
@@ -871,7 +871,8 @@ u.Save("with_lists.docx")
 ### Hyperlink & Bookmark Operations
 | Method | Description |
 |--------|-------------|
-| `InsertHyperlink(text, url, opts)` | Insert external hyperlink |
+| `InsertHyperlink(text, url, opts)` | Insert external hyperlink (`http`, `https`, `mailto`, `tel`, `file`) |
+| `AllowURLSchemes(schemes...)` | Allow further link schemes, e.g. `ftp` |
 | `InsertInternalLink(text, bookmark, opts)` | Insert internal link |
 | `CreateBookmark(name, opts)` | Create empty bookmark |
 | `CreateBookmarkWithText(name, text, opts)` | Create bookmark with content |
@@ -1034,7 +1035,7 @@ The test suite includes:
 
 ## Requirements
 
-- Go 1.26 or later
+- Go 1.27 or later
 - No external dependencies (uses only standard library)
 
 ## How It Works
@@ -1065,7 +1066,7 @@ DOCX files are ZIP archives containing XML files. This library:
 - Inserted chart workbooks align series headers/data columns with chart formulas (`B..` for regular charts, `C..` when scatter X values occupy column `B`).
 - Line chart series emit `c:marker` in schema-compliant `c:ser` child order for Microsoft 365 validation.
 - `GetChartData` reads chart titles from both rich text (`a:t`) and value (`c:v`) title representations.
-- Updating chart data rewrites chart series and worksheet `sheetData`; chart/workbook-level formatting in embedded workbooks is intentionally not preserved.
+- `UpdateChart` keeps the chart's layout and series formatting; it replaces series names, categories and values, and the colour when `SeriesData.Color` is set. Worksheet `sheetData` is rewritten, so cell formatting in the embedded workbook is not preserved.
 - Namespace prefix changes in output XML are expected and valid as long as namespace URIs remain correct.
 
 ## Roadmap

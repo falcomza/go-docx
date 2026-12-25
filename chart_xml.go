@@ -1,10 +1,8 @@
 package godocx
 
 import (
-	"bytes"
 	"encoding/xml"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 )
@@ -136,30 +134,6 @@ type AxisTitle struct {
 	} `xml:"tx"`
 }
 
-// updateChartXML updates the chart XML file with new data.
-func updateChartXML(chartPath string, data ChartData) error {
-	rawXML, err := os.ReadFile(chartPath)
-	if err != nil {
-		return fmt.Errorf("read chart xml: %w", err)
-	}
-
-	// Use direct XML manipulation for better namespace support
-	// Parse to understand structure, then manipulate the raw XML
-	updated, err := updateChartXMLContent(rawXML, data)
-	if err != nil {
-		return fmt.Errorf("update chart content: %w", err)
-	}
-
-	// Ensure proper XML formatting: verify newline after XML declaration
-	updated = ensureXMLDeclarationNewline(updated)
-
-	if err := atomicWriteFile(chartPath, updated, 0o644); err != nil {
-		return fmt.Errorf("write chart xml: %w", err)
-	}
-
-	return nil
-}
-
 // ensureXMLDeclarationNewline ensures there's a newline after the XML declaration
 // Word requires this for strict XML parsing
 func ensureXMLDeclarationNewline(xmlContent []byte) []byte {
@@ -185,7 +159,8 @@ func ensureXMLDeclarationNewline(xmlContent []byte) []byte {
 }
 
 // updateChartXMLContent updates chart XML content handling multiple namespaces and chart types.
-func updateChartXMLContent(rawXML []byte, data ChartData) ([]byte, error) {
+// sheetName is the worksheet that holds the chart data in the embedded workbook.
+func updateChartXMLContent(rawXML []byte, data ChartData, sheetName string) ([]byte, error) {
 	content := string(rawXML)
 
 	// Detect namespace prefix (c: or no prefix)
@@ -203,12 +178,12 @@ func updateChartXMLContent(rawXML []byte, data ChartData) ([]byte, error) {
 
 	// Find chart type and update series
 	var err error
-	content, err = updateChartSeries(content, data, nsPrefix)
+	content, err = updateChartSeries(content, data, nsPrefix, sheetName)
 	if err != nil {
 		return nil, err
 	}
 
-	return []byte(content), nil
+	return ensureXMLDeclarationNewline([]byte(content)), nil
 }
 
 // detectNamespacePrefix detects the namespace prefix used in the chart XML.
@@ -225,6 +200,9 @@ func updateChartTitle(content, title, nsPrefix string) string {
 	titleStart := strings.Index(content, "<"+nsPrefix+"title>")
 	if titleStart == -1 {
 		return content // No title element to update
+	}
+	if plotArea := strings.Index(content, "<"+nsPrefix+"plotArea"); plotArea != -1 && titleStart > plotArea {
+		return content // The chart has no title; this one belongs to an axis
 	}
 
 	titleEnd := strings.Index(content[titleStart:], "</"+nsPrefix+"title>")
@@ -317,7 +295,7 @@ func replaceFirstTextElement(content string, sectionStart int, section string, t
 }
 
 // updateChartSeries updates the series data in the chart XML.
-func updateChartSeries(content string, data ChartData, nsPrefix string) (string, error) {
+func updateChartSeries(content string, data ChartData, nsPrefix, sheetName string) (string, error) {
 	// Find the chart type (barChart, lineChart, scatterChart, pieChart)
 	chartTypes := []string{"barChart", "lineChart", "scatterChart", "pieChart", "areaChart"}
 
@@ -343,180 +321,26 @@ func updateChartSeries(content string, data ChartData, nsPrefix string) (string,
 
 	chartSection := content[chartStart:chartEnd]
 
-	// Update or remove series
-	updatedSeries, err := updateSeriesSection(chartSection, data, nsPrefix, chartType)
+	writer := seriesWriter{
+		ns:           nsPrefix,
+		chartType:    chartType,
+		sheet:        formulaSheetName(sheetName),
+		categories:   data.Categories,
+		declareAlias: !strings.Contains(content[:chartStart], "xmlns:a="),
+	}
+	if chartType == "scatterChart" {
+		xValues, err := parseScatterXValues(data.Categories)
+		if err != nil {
+			return "", err
+		}
+		writer.xValues = xValues
+	}
+
+	updatedSeries, err := writer.updateSeriesSection(chartSection, data.Series, nextSeriesID(content, nsPrefix))
 	if err != nil {
 		return "", err
 	}
 
 	// Reconstruct content
 	return content[:chartStart] + updatedSeries + content[chartEnd:], nil
-}
-
-// updateSeriesSection updates the series within a chart section.
-func updateSeriesSection(chartSection string, data ChartData, nsPrefix, chartType string) (string, error) {
-	// Find all series elements
-	serTags := findAllSeriesTags(chartSection, nsPrefix)
-
-	if len(serTags) == 0 {
-		return "", fmt.Errorf("no series found in chart")
-	}
-	var scatterXValues []float64
-	if chartType == "scatterChart" {
-		parsed, err := parseScatterXValues(data.Categories)
-		if err != nil {
-			return "", err
-		}
-		scatterXValues = parsed
-	}
-
-	// Build new series section
-	var buf bytes.Buffer
-	buf.WriteString("<" + nsPrefix + chartType + ">")
-
-	// Write series from data
-	for i, series := range data.Series {
-		serXML, err := buildSeriesXML(series, data.Categories, scatterXValues, i, nsPrefix, chartType)
-		if err != nil {
-			return "", err
-		}
-		buf.WriteString(serXML)
-	}
-
-	// Copy any non-series elements (like axId, etc.) from the original
-	buf.WriteString(copyNonSeriesElements(chartSection, nsPrefix))
-
-	return buf.String(), nil
-}
-
-// findAllSeriesTags finds positions of all series tags.
-func findAllSeriesTags(content, nsPrefix string) []int {
-	var positions []int
-	searchStr := "<" + nsPrefix + "ser>"
-	offset := 0
-
-	for {
-		pos := strings.Index(content[offset:], searchStr)
-		if pos == -1 {
-			break
-		}
-		positions = append(positions, offset+pos)
-		offset += pos + len(searchStr)
-	}
-
-	return positions
-}
-
-// buildSeriesXML constructs XML for a single series.
-func buildSeriesXML(series SeriesData, categories []string, scatterXValues []float64, idx int, nsPrefix, chartType string) (string, error) {
-	var buf bytes.Buffer
-
-	buf.WriteString("<" + nsPrefix + "ser>")
-	buf.WriteString("<" + nsPrefix + "idx val=\"" + strconv.Itoa(idx) + "\"/>")
-	buf.WriteString("<" + nsPrefix + "order val=\"" + strconv.Itoa(idx) + "\"/>")
-
-	// Series name
-	buf.WriteString("<" + nsPrefix + "tx>")
-	buf.WriteString("<" + nsPrefix + "v>" + xmlEscape(series.Name) + "</" + nsPrefix + "v>")
-	buf.WriteString("</" + nsPrefix + "tx>")
-
-	// Categories (for most chart types except scatter)
-	if chartType != "scatterChart" {
-		buf.WriteString("<" + nsPrefix + "cat>")
-		buf.WriteString("<" + nsPrefix + "strRef>")
-		buf.WriteString("<" + nsPrefix + "strCache>")
-		buf.WriteString("<" + nsPrefix + "ptCount val=\"" + strconv.Itoa(len(categories)) + "\"/>")
-		for i, cat := range categories {
-			buf.WriteString("<" + nsPrefix + "pt idx=\"" + strconv.Itoa(i) + "\">")
-			buf.WriteString("<" + nsPrefix + "v>" + xmlEscape(cat) + "</" + nsPrefix + "v>")
-			buf.WriteString("</" + nsPrefix + "pt>")
-		}
-		buf.WriteString("</" + nsPrefix + "strCache>")
-		buf.WriteString("</" + nsPrefix + "strRef>")
-		buf.WriteString("</" + nsPrefix + "cat>")
-	} else {
-		if len(scatterXValues) == 0 {
-			return "", fmt.Errorf("scatter chart categories must be numeric")
-		}
-		buf.WriteString("<" + nsPrefix + "xVal>")
-		buf.WriteString("<" + nsPrefix + "numRef>")
-		buf.WriteString("<" + nsPrefix + "numCache>")
-		buf.WriteString("<" + nsPrefix + "ptCount val=\"" + strconv.Itoa(len(scatterXValues)) + "\"/>")
-		for i, val := range scatterXValues {
-			buf.WriteString("<" + nsPrefix + "pt idx=\"" + strconv.Itoa(i) + "\">")
-			buf.WriteString("<" + nsPrefix + "v>" + formatFloat(val) + "</" + nsPrefix + "v>")
-			buf.WriteString("</" + nsPrefix + "pt>")
-		}
-		buf.WriteString("</" + nsPrefix + "numCache>")
-		buf.WriteString("</" + nsPrefix + "numRef>")
-		buf.WriteString("</" + nsPrefix + "xVal>")
-	}
-
-	// Values
-	valTag := "val"
-	if chartType == "scatterChart" {
-		valTag = "yVal"
-	}
-
-	buf.WriteString("<" + nsPrefix + valTag + ">")
-	buf.WriteString("<" + nsPrefix + "numRef>")
-	buf.WriteString("<" + nsPrefix + "numCache>")
-	buf.WriteString("<" + nsPrefix + "ptCount val=\"" + strconv.Itoa(len(series.Values)) + "\"/>")
-	for i, val := range series.Values {
-		buf.WriteString("<" + nsPrefix + "pt idx=\"" + strconv.Itoa(i) + "\">")
-		buf.WriteString("<" + nsPrefix + "v>" + formatFloat(val) + "</" + nsPrefix + "v>")
-		buf.WriteString("</" + nsPrefix + "pt>")
-	}
-	buf.WriteString("</" + nsPrefix + "numCache>")
-	buf.WriteString("</" + nsPrefix + "numRef>")
-	buf.WriteString("</" + nsPrefix + valTag + ">")
-
-	buf.WriteString("</" + nsPrefix + "ser>")
-	return buf.String(), nil
-}
-
-// copyNonSeriesElements copies elements like axId from the original chart.
-func copyNonSeriesElements(chartSection, nsPrefix string) string {
-	var buf bytes.Buffer
-
-	// Find and copy axId elements
-	axIdTags := []string{"axId", "dLbls", "gapWidth", "overlap", "varyColors"}
-
-	for _, tag := range axIdTags {
-		startTag := "<" + nsPrefix + tag
-		offset := 0
-
-		for {
-			pos := strings.Index(chartSection[offset:], startTag)
-			if pos == -1 {
-				break
-			}
-
-			pos += offset
-
-			openEndRel := strings.Index(chartSection[pos:], ">")
-			if openEndRel == -1 {
-				break
-			}
-			openEnd := pos + openEndRel
-
-			// Self-closing element: <tag .../>
-			if openEnd > pos && chartSection[openEnd-1] == '/' {
-				buf.WriteString(chartSection[pos : openEnd+1])
-				offset = openEnd + 1
-				continue
-			}
-
-			endTagStr := "</" + nsPrefix + tag + ">"
-			endRel := strings.Index(chartSection[openEnd+1:], endTagStr)
-			if endRel == -1 {
-				break
-			}
-			end := openEnd + 1 + endRel + len(endTagStr)
-			buf.WriteString(chartSection[pos:end])
-			offset = end
-		}
-	}
-
-	return buf.String()
 }

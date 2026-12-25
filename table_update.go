@@ -240,7 +240,7 @@ func appendTableRowContent(raw []byte, tableIndex int, cells []string) ([]byte, 
 	remaining := tblContent
 	offset := 0
 	for {
-		s, e, rerr := findNthXMLBlock(remaining, "w:tr", rowCount+1)
+		s, e, rerr := findNthXMLBlock(remaining, "w:tr", 1)
 		if rerr != nil {
 			break
 		}

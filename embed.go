@@ -130,7 +130,7 @@ func generateOLEObjectXML(shapeID, imageRelID, xlsxRelID, progID, objectID strin
 	return fmt.Appendf(nil, tmpl,
 		widthPt*20, heightPt*20,
 		shapeID, widthPt, heightPt, imageRelID,
-		progID, shapeID, objectID, xlsxRelID,
+		xmlEscape(progID), shapeID, objectID, xlsxRelID,
 	)
 }
 

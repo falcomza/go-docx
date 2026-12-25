@@ -222,6 +222,15 @@ func NewInvalidURLError(url string) error {
 	}
 }
 
+// NewURLSchemeError creates an error for links whose scheme is not allowed
+func NewURLSchemeError(url, scheme string) error {
+	return &DocxError{
+		Code:    ErrCodeInvalidURL,
+		Message: fmt.Sprintf("URL scheme %q is not allowed (see AllowURLSchemes)", scheme),
+		Context: map[string]any{"url": url, "scheme": scheme},
+	}
+}
+
 // NewHeaderFooterError creates an error for header/footer operations
 func NewHeaderFooterError(reason string, err error) error {
 	return &DocxError{

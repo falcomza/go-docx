@@ -273,7 +273,7 @@ func (u *Updater) addImageRelationship(imageFileName string) (string, error) {
 
 	// Add relationship for the image
 	insert := fmt.Sprintf("\n  <Relationship Id=\"%s\" Type=\"%s/image\" Target=\"media/%s\"/>\n",
-		nextRelId, OfficeDocumentNS, imageFileName)
+		nextRelId, OfficeDocumentNS, xmlEscape(imageFileName))
 
 	closer := []byte("</Relationships>")
 	pos := bytes.LastIndex(raw, closer)
@@ -302,7 +302,7 @@ func (u *Updater) addImageContentType(ext, contentType string) error {
 	}
 
 	// Remove leading dot from extension
-	ext = strings.TrimPrefix(ext, ".")
+	ext = xmlEscape(strings.TrimPrefix(ext, "."))
 
 	// Check if Default element for this extension already exists
 	checkPattern := fmt.Sprintf(`Extension="%s"`, ext)

@@ -127,7 +127,10 @@ func (u *Updater) findDefaultHeaderFile() (string, error) {
 
 // injectWatermarkIntoHeader adds the watermark paragraph to an existing header file.
 func (u *Updater) injectWatermarkIntoHeader(headerFile string, watermarkXML []byte) error {
-	headerPath := filepath.Join(u.tempDir, "word", headerFile)
+	headerPath, err := resolvePartTarget(u.tempDir, filepath.Join(u.tempDir, "word"), headerFile)
+	if err != nil {
+		return err
+	}
 	raw, err := os.ReadFile(headerPath)
 	if err != nil {
 		return fmt.Errorf("read header %s: %w", headerFile, err)
@@ -259,7 +262,7 @@ func generateWatermarkShapeXML(opts WatermarkOptions) []byte {
 		`mso-position-horizontal:center;mso-position-horizontal-relative:margin;`+
 		`mso-position-vertical:center;mso-position-vertical-relative:margin" `+
 		`o:allowincell="f" fillcolor="#%s" stroked="f">`,
-		rotation, opts.Color))
+		rotation, xmlEscape(opts.Color)))
 
 	buf.WriteString(fmt.Sprintf(`<v:fill opacity="%.2f"/>`, opts.Opacity))
 

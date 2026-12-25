@@ -80,7 +80,7 @@ func generateCaptionXML(opts CaptionOptions) []byte {
 	if style == "" {
 		style = "Caption"
 	}
-	buf.WriteString(fmt.Sprintf(`<w:pStyle w:val="%s"/>`, style))
+	buf.WriteString(fmt.Sprintf(`<w:pStyle w:val="%s"/>`, xmlEscape(style)))
 
 	// Add alignment if specified
 	if opts.Alignment != "" {

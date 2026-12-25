@@ -50,6 +50,11 @@ func main() {
 
 	// Extract all files
 	for _, f := range r.File {
+		// Never write outside outputDir, whatever the archive says (Zip Slip).
+		if !filepath.IsLocal(filepath.FromSlash(f.Name)) {
+			fmt.Printf("⚠️  Skipping unsafe entry name: %q\n", f.Name)
+			continue
+		}
 		destPath := filepath.Join(outputDir, f.Name)
 
 		// Create directory structure

@@ -154,34 +154,78 @@ func deleteParagraphsContaining(raw []byte, text string, opts DeleteOptions) ([]
 		}
 	}
 
-	// Find all paragraphs
-	paras := extractParaPattern.FindAllIndex(raw, -1)
-
-	count := 0
-	var result bytes.Buffer
-	lastEnd := 0
-
-	for _, paraIdx := range paras {
-		paraContent := raw[paraIdx[0]:paraIdx[1]]
-		paraText := extractParagraphPlainText(paraContent)
-
-		if pattern.MatchString(paraText) {
-			// Flush content before this paragraph, then skip it
-			result.Write(raw[lastEnd:paraIdx[0]])
-			lastEnd = paraIdx[1]
-			count++
-			continue
+	paras := topLevelParagraphs(raw)
+	var doomed [][2]int
+	for _, para := range paras {
+		if pattern.MatchString(extractParagraphPlainText(raw[para[0]:para[1]])) {
+			doomed = append(doomed, para)
 		}
-
-		// Keep this paragraph
-		result.Write(raw[lastEnd:paraIdx[1]])
-		lastEnd = paraIdx[1]
 	}
 
-	// Write remaining content after last paragraph
-	result.Write(raw[lastEnd:])
+	return removeParagraphs(raw, doomed), len(doomed), nil
+}
 
-	return result.Bytes(), count, nil
+// topLevelParagraphs returns the byte ranges of all outermost <w:p> elements.
+// Paragraphs nested in another one (text boxes) belong to the outer range, and
+// self-closing <w:p/> elements are ranges of their own.
+func topLevelParagraphs(raw []byte) [][2]int {
+	var ranges [][2]int
+	depth, start := 0, 0
+	for _, loc := range paraTagPattern.FindAllIndex(raw, -1) {
+		tag := raw[loc[0]:loc[1]]
+		switch {
+		case bytes.HasPrefix(tag, []byte("</")):
+			if depth == 0 {
+				continue // stray closing tag
+			}
+			depth--
+			if depth == 0 {
+				ranges = append(ranges, [2]int{start, loc[1]})
+			}
+		case bytes.HasSuffix(tag, []byte("/>")):
+			if depth == 0 {
+				ranges = append(ranges, [2]int{loc[0], loc[1]})
+			}
+		default:
+			if depth == 0 {
+				start = loc[0]
+			}
+			depth++
+		}
+	}
+	return ranges
+}
+
+// removeParagraphs removes the given ascending, non-overlapping ranges. A table
+// cell must end with a paragraph, so an empty one is left behind when needed.
+func removeParagraphs(raw []byte, ranges [][2]int) []byte {
+	var out bytes.Buffer
+	pos := 0
+	for _, r := range ranges {
+		out.Write(raw[pos:r[0]])
+		pos = r[1]
+		endsCell := bytes.HasPrefix(bytes.TrimSpace(raw[pos:]), []byte("</w:tc>"))
+		if endsCell && !bytes.HasSuffix(bytes.TrimSpace(out.Bytes()), []byte("</w:p>")) {
+			out.WriteString("<w:p/>")
+		}
+	}
+	out.Write(raw[pos:])
+	return out.Bytes()
+}
+
+// deleteNthParagraphWith removes the Nth (1-based) paragraph that matches content.
+func deleteNthParagraphWith(raw []byte, n int, content *regexp.Regexp, kind string) ([]byte, error) {
+	found := 0
+	for _, para := range topLevelParagraphs(raw) {
+		if !content.Match(raw[para[0]:para[1]]) {
+			continue
+		}
+		found++
+		if found == n {
+			return removeParagraphs(raw, [][2]int{para}), nil
+		}
+	}
+	return nil, fmt.Errorf("%s %d not found (document has %d %ss)", kind, n, found, kind)
 }
 
 // deleteNthTable removes the Nth table from the document
@@ -203,45 +247,14 @@ func deleteNthTable(raw []byte, n int) ([]byte, error) {
 	return result.Bytes(), nil
 }
 
-// deleteNthImage removes the Nth image (drawing with blip) from the document
+// deleteNthImage removes the paragraph holding the Nth image from the document
 func deleteNthImage(raw []byte, n int) ([]byte, error) {
-	// Find all image drawings (wp:inline with a:blip)
-	// Pattern matches the paragraph containing an image
-	imagePattern := regexp.MustCompile(`(?s)<w:p[^>]*>.*?<wp:inline.*?<a:blip[^>]*r:embed="[^"]*"[^>]*>.*?</wp:inline>.*?</w:p>`)
-	images := imagePattern.FindAllIndex(raw, -1)
-
-	if n > len(images) {
-		return nil, fmt.Errorf("image %d not found (document has %d images)", n, len(images))
-	}
-
-	imgIdx := images[n-1]
-
-	// Build result without this image
-	var result bytes.Buffer
-	result.Write(raw[:imgIdx[0]])
-	result.Write(raw[imgIdx[1]:])
-
-	return result.Bytes(), nil
+	return deleteNthParagraphWith(raw, n, inlineImagePattern, "image")
 }
 
-// deleteNthChart removes the Nth chart from the document
+// deleteNthChart removes the paragraph holding the Nth chart from the document
 func deleteNthChart(raw []byte, n int) ([]byte, error) {
-	// Find all chart drawings (wp:inline with c:chart)
-	chartPattern := regexp.MustCompile(`(?s)<w:p[^>]*>.*?<wp:inline.*?<c:chart[^>]*r:id="[^"]*"[^>]*>.*?</wp:inline>.*?</w:p>`)
-	charts := chartPattern.FindAllIndex(raw, -1)
-
-	if n > len(charts) {
-		return nil, fmt.Errorf("chart %d not found (document has %d charts)", n, len(charts))
-	}
-
-	chartIdx := charts[n-1]
-
-	// Build result without this chart
-	var result bytes.Buffer
-	result.Write(raw[:chartIdx[0]])
-	result.Write(raw[chartIdx[1]:])
-
-	return result.Bytes(), nil
+	return deleteNthParagraphWith(raw, n, inlineChartPattern, "chart")
 }
 
 // GetTableCount returns the number of tables in the document
