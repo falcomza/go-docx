@@ -30,6 +30,7 @@ test_10_rows
 test_copy_no_update
 test_simple_copy
 !README.md
+!CHANGELOG.md
 !templates/docx_template.docx
 !docs/*.md
 !docs/plans/*.md
